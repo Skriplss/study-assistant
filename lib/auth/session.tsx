@@ -1,6 +1,12 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  ReactNode,
+} from 'react'
 import { supabase } from '@/lib/supabase/client'
 import type { User, Session } from '@supabase/supabase-js'
 
@@ -18,30 +24,40 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
  * (including each MaterialCard) ran its own, fanning out session resolutions.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
+    // Supabase reports one sign-in several times — getSession, SIGNED_IN,
+    // INITIAL_SESSION, and SIGNED_IN again on every tab refocus — each time as a
+    // fresh object carrying the same token. Every data fetch in the app is an
+    // effect keyed on `session`, so each fresh object meant refetching the page
+    // (measured: /api/quizzes requested 5 times per visit). Keep the object we
+    // already have until the token actually changes.
+    const update = (next: Session | null) => {
+      // USER_UPDATED can keep the token, so the user's own timestamp counts too.
+      setSession((prev) =>
+        prev?.access_token === next?.access_token &&
+        prev?.user?.updated_at === next?.user?.updated_at
+          ? prev
+          : next
+      )
       setLoading(false)
-    })
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => update(session))
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-    })
+    } = supabase.auth.onAuthStateChange((_event, session) => update(session))
 
     return () => subscription.unsubscribe()
   }, [])
 
   return (
-    <AuthContext.Provider value={{ user, session, loading }}>
+    <AuthContext.Provider
+      value={{ user: session?.user ?? null, session, loading }}
+    >
       {children}
     </AuthContext.Provider>
   )
