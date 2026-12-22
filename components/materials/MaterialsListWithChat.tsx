@@ -250,7 +250,7 @@ export default function MaterialsListWithChat() {
   const activeFilters = getActiveFilters()
 
   return (
-    <div className="flex flex-col bg-background md:h-[calc(100vh-144px)] md:flex-row md:overflow-hidden">
+    <div className="mx-auto flex w-full max-w-7xl flex-col bg-background md:h-[calc(100vh-144px)] md:flex-row md:overflow-hidden">
       {/* Mobile filter toggle */}
       <button
         type="button"
@@ -447,6 +447,7 @@ export default function MaterialsListWithChat() {
                             onDelete={handleDelete}
                             onEdit={handleEditMaterial}
                             onGenerateQuiz={handleGenerateQuiz}
+                            linkTitle
                           />
                           {material.parsingStatus === 'completed' && (
                             <Link

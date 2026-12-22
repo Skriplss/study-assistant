@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useAuth } from '@/lib/auth/session'
 import { fetchWithAuth } from '@/lib/api/fetch-with-auth'
 import {
@@ -174,40 +175,53 @@ export function AnalyticsDashboard() {
         </select>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
-          <div className="text-sm font-medium text-muted-foreground">
-            Total Materials
+      {/* Quizzes, questions and score are counted for the chosen range only
+          (materials for all time) — a quiet month showed "4 materials, 0
+          quizzes, 0%", which reads as broken. */}
+      {data.totalQuizzes === 0 && data.scoreHistory.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">
+          No quizzes in this period. Pick a longer range above, or{' '}
+          <Link href="/materials" className="text-primary hover:underline">
+            make a quiz from one of your materials
+          </Link>
+          .
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
+            <div className="text-sm font-medium text-muted-foreground">
+              Total Materials
+            </div>
+            <div className="mt-2 text-3xl font-bold text-foreground">
+              {data.totalMaterials}
+            </div>
           </div>
-          <div className="mt-2 text-3xl font-bold text-foreground">
-            {data.totalMaterials}
+          <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
+            <div className="text-sm font-medium text-muted-foreground">
+              Total Quizzes
+            </div>
+            <div className="mt-2 text-3xl font-bold text-foreground">
+              {data.totalQuizzes}
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
+            <div className="text-sm font-medium text-muted-foreground">
+              Total Questions
+            </div>
+            <div className="mt-2 text-3xl font-bold text-foreground">
+              {data.totalQuestions}
+            </div>
+          </div>
+          <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
+            <div className="text-sm font-medium text-muted-foreground">
+              Average Score
+            </div>
+            <div className="mt-2 text-3xl font-bold text-primary">
+              {data.averageScore}%
+            </div>
           </div>
         </div>
-        <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
-          <div className="text-sm font-medium text-muted-foreground">
-            Total Quizzes
-          </div>
-          <div className="mt-2 text-3xl font-bold text-foreground">
-            {data.totalQuizzes}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
-          <div className="text-sm font-medium text-muted-foreground">
-            Total Questions
-          </div>
-          <div className="mt-2 text-3xl font-bold text-foreground">
-            {data.totalQuestions}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">
-          <div className="text-sm font-medium text-muted-foreground">
-            Average Score
-          </div>
-          <div className="mt-2 text-3xl font-bold text-primary">
-            {data.averageScore}%
-          </div>
-        </div>
-      </div>
+      )}
 
       {scoreChartData.length > 0 && (
         <div className="rounded-xl border border-border bg-card p-4 shadow-lg sm:p-6">

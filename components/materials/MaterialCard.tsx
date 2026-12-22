@@ -1,6 +1,7 @@
 'use client'
 
 import { memo, useEffect, useState } from 'react'
+import Link from 'next/link'
 import type { StudyMaterial } from '@/lib/types'
 import { useAuth } from '@/lib/auth/session'
 import { fetchWithAuth } from '@/lib/api/fetch-with-auth'
@@ -15,6 +16,8 @@ export interface MaterialCardProps {
   onDelete: (id: string) => void
   onEdit?: (material: StudyMaterial) => void
   onGenerateQuiz: (id: string) => void
+  /** Make the title a link to the material's own page (off on that page). */
+  linkTitle?: boolean
 }
 
 function formatFileSize(bytes: number): string {
@@ -48,6 +51,7 @@ function MaterialCard({
   onDelete,
   onEdit,
   onGenerateQuiz,
+  linkTitle = false,
 }: MaterialCardProps) {
   const { session } = useAuth()
   const { toast } = useToast()
@@ -200,7 +204,16 @@ function MaterialCard({
               />
             ) : (
               <h3 className="truncate text-sm font-semibold text-foreground">
-                {currentMaterial.title}
+                {linkTitle ? (
+                  <Link
+                    href={`/materials/${currentMaterial.id}`}
+                    className="hover:text-primary hover:underline"
+                  >
+                    {currentMaterial.title}
+                  </Link>
+                ) : (
+                  currentMaterial.title
+                )}
               </h3>
             )}
             <p className="mt-0.5 text-xs text-muted-foreground">
