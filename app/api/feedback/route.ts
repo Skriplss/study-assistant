@@ -1,26 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { isAdmin } from '@/lib/config/admin'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 import { errorResponse } from '@/lib/api/response'
 
 const TYPES = ['bug', 'idea', 'other'] as const
 const STATUSES = ['new', 'seen', 'resolved'] as const
 const MAX_MESSAGE = 5000
 
-/** Resolve the Bearer user, or null. */
-async function getUser(request: NextRequest) {
-  const authHeader = request.headers.get('authorization')
-  if (!authHeader?.startsWith('Bearer ')) return null
-  const token = authHeader.substring(7)
-  const {
-    data: { user },
-  } = await getSupabaseAdmin().auth.getUser(token)
-  return user
-}
-
 export async function POST(request: NextRequest) {
   try {
-    const user = await getUser(request)
+    const user = await getAuthenticatedUser(request)
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -59,7 +49,7 @@ export async function POST(request: NextRequest) {
 // Admin-only: list all reports, newest first.
 export async function GET(request: NextRequest) {
   try {
-    const user = await getUser(request)
+    const user = await getAuthenticatedUser(request)
     if (!user)
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     if (!isAdmin(user.email))
@@ -82,7 +72,7 @@ export async function GET(request: NextRequest) {
 // Admin-only: update a report's status.
 export async function PATCH(request: NextRequest) {
   try {
-    const user = await getUser(request)
+    const user = await getAuthenticatedUser(request)
     if (!user)
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     if (!isAdmin(user.email))

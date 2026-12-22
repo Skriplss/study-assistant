@@ -1,35 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { MaterialService } from '@/lib/services/MaterialService'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { errorResponse } from '@/lib/api/response'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 type RouteParams = { params: Promise<{ id: string }> }
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const { id } = await params
-    const material = await MaterialService.getMaterial(id)
+    const { material, preview } =
+      await MaterialService.getMaterialWithPreview(id)
 
     if (material.userId !== user.id) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    return NextResponse.json({ material }, { status: 200 })
+    return NextResponse.json({ material, preview }, { status: 200 })
   } catch (error) {
     console.error('Get material error:', error)
     return NextResponse.json({ error: 'Material not found' }, { status: 404 })
@@ -39,27 +28,10 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 // PUT /api/materials/:id - Update material
 export async function PUT(request: NextRequest, { params }: RouteParams) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const { id } = await params
-    const ownerId = await MaterialService.getMaterialOwner(id)
-    if (ownerId !== user.id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
-
     const body = await request.json()
     const { title, category } = body
 
@@ -75,7 +47,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
             .filter(Boolean)
         : undefined
 
-    const material = await MaterialService.updateMaterial(id, {
+    // updateMaterial is scoped by the caller — the UPDATE itself is the
+    // ownership check, and it throws a 404 rather than confirming that someone
+    // else's id exists.
+    const material = await MaterialService.updateMaterial(id, user.id, {
       title,
       category,
       tags,
@@ -91,28 +66,11 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
 // DELETE /api/materials/:id - Delete material
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const { id } = await params
-    const ownerId = await MaterialService.getMaterialOwner(id)
-    if (ownerId !== user.id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
-
-    await MaterialService.deleteMaterial(id)
+    await MaterialService.deleteMaterial(id, user.id)
 
     return NextResponse.json(
       { message: 'Material deleted successfully' },

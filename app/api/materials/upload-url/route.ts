@@ -3,7 +3,7 @@ import {
   MaterialService,
   MaterialValidationError,
 } from '@/lib/services/MaterialService'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 /**
  * Issue a signed URL the browser uploads to directly. Only metadata crosses this
@@ -11,23 +11,12 @@ import { getSupabaseAdmin } from '@/lib/supabase/server'
  */
 export async function POST(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const body = await request.json().catch(() => null)
-    const fileName = typeof body?.fileName === 'string' ? body.fileName.trim() : ''
+    const fileName =
+      typeof body?.fileName === 'string' ? body.fileName.trim() : ''
     const fileSize = typeof body?.fileSize === 'number' ? body.fileSize : NaN
 
     if (!fileName || !Number.isFinite(fileSize)) {

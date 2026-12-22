@@ -1,24 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SearchService } from '@/lib/services/SearchService'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 export async function GET(request: NextRequest) {
   try {
     // Verify Bearer token (consistent with other API routes)
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const { searchParams } = new URL(request.url)
 

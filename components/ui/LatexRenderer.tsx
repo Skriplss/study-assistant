@@ -1,81 +1,12 @@
 'use client'
 
-import { useMemo } from 'react'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
+import { useEffect, useMemo, useState } from 'react'
+
+import { escapeHtml } from '@/lib/utils/escape-html'
 
 interface LatexRendererProps {
   content: string
   className?: string
-}
-
-export function LatexRenderer({ content, className = '' }: LatexRendererProps) {
-  // Memoize so KaTeX only re-runs when `content` actually changes — otherwise a
-  // parent re-render (e.g. selecting a quiz option) re-parsed every instance.
-  const html = useMemo(() => {
-    if (!content) return ''
-    try {
-      return renderLatexInText(content)
-    } catch (error) {
-      console.error('LaTeX rendering error:', error)
-      return escapeHtml(content)
-    }
-  }, [content])
-
-  return (
-    <div className={className} dangerouslySetInnerHTML={{ __html: html }} />
-  )
-}
-
-const escapeHtml = (s: string) =>
-  s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-
-function renderMath(latex: string, displayMode: boolean): string {
-  try {
-    const rendered = katex.renderToString(latex.trim(), {
-      displayMode,
-      throwOnError: false,
-      errorColor: '#cc0000',
-      strict: false,
-    })
-    return displayMode
-      ? `<div class="katex-block my-4">${rendered}</div>`
-      : `<span class="katex-inline">${rendered}</span>`
-  } catch (error) {
-    console.warn('LaTeX render error:', error)
-    const source = displayMode ? `$$${latex}$$` : `$${latex}$`
-    return `<span class="katex-error">${escapeHtml(source)}</span>`
-  }
-}
-
-/**
- * Process text and render LaTeX expressions ($...$ inline, $$...$$ block).
- * Everything outside math segments goes into dangerouslySetInnerHTML, so it
- * MUST be HTML-escaped — content is AI-derived from user uploads, and raw
- * `<` both eats text and is an XSS vector.
- */
-function renderLatexInText(text: string): string {
-  if (!text) return ''
-
-  const pattern = /\$\$([\s\S]*?)\$\$|\$([^$\n]+?)\$/g
-  let html = ''
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-
-  while ((match = pattern.exec(text)) !== null) {
-    html += escapeHtml(text.slice(lastIndex, match.index))
-    const [, block, inline] = match
-    html +=
-      block !== undefined ? renderMath(block, true) : renderMath(inline, false)
-    lastIndex = pattern.lastIndex
-  }
-  html += escapeHtml(text.slice(lastIndex))
-
-  return html
 }
 
 /**
@@ -84,4 +15,52 @@ function renderLatexInText(text: string): string {
 export function hasLatex(text: string): boolean {
   if (!text) return false
   return /\$\$[\s\S]*?\$\$|\$[^\$\n]+?\$/.test(text)
+}
+
+/**
+ * Render text that MAY contain LaTeX.
+ *
+ * katex (74.7KB gzipped) is loaded only when `hasLatex` finds math to render —
+ * it used to be a static import, so every quiz and review page paid for it
+ * whether or not a single question contained a formula. Plain text renders
+ * synchronously on the first paint either way; math swaps in when the chunk
+ * lands, and falls back to escaped source if it never does.
+ */
+export function LatexRenderer({ content, className = '' }: LatexRendererProps) {
+  // Memoized so a parent re-render (e.g. selecting a quiz option) doesn't
+  // re-scan and re-render every instance.
+  const plain = useMemo(() => escapeHtml(content || ''), [content])
+  const needsMath = useMemo(() => hasLatex(content), [content])
+
+  const [math, setMath] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!needsMath) {
+      setMath(null)
+      return
+    }
+
+    let cancelled = false
+    import('./katex-render')
+      .then(({ renderLatexInText }) => {
+        if (!cancelled) setMath(renderLatexInText(content))
+      })
+      .catch((error) => {
+        // Chunk failed to load, or katex threw — the escaped source is still
+        // readable, which beats an empty box.
+        console.error('LaTeX rendering error:', error)
+        if (!cancelled) setMath(null)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [content, needsMath])
+
+  return (
+    <div
+      className={className}
+      dangerouslySetInnerHTML={{ __html: math ?? plain }}
+    />
+  )
 }

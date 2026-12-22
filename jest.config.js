@@ -30,6 +30,7 @@ const customJestConfig = {
 // these deps ship ESM-only and must be transformed rather than ignored.
 const ESM_PACKAGES = [
   'franc',
+  'jose',
   'trigram-utils',
   'n-gram',
   'collapse-white-space',

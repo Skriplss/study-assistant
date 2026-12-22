@@ -43,7 +43,17 @@ describe('GraphService.calculateStrength (via analyzeConnections)', () => {
   // and verifying the strength stored in the upsert call.
 
   it('returns 0 when fewer than 2 materials exist', async () => {
-    mockDb.from.mockReturnValue(makeQuery([{ id: 'm1', title: 'A', parsed_content: 'text', tags: [], category: null }]))
+    mockDb.from.mockReturnValue(
+      makeQuery([
+        {
+          id: 'm1',
+          title: 'A',
+          parsed_content: 'text',
+          tags: [],
+          category: null,
+        },
+      ])
+    )
 
     await GraphService.analyzeConnections('user-1')
 
@@ -51,21 +61,37 @@ describe('GraphService.calculateStrength (via analyzeConnections)', () => {
     const calls = mockDb.from.mock.calls.map((c: any) => c[0])
     expect(calls).toContain('study_materials')
     // No upsert into material_connections
-    const connectionCalls = mockDb.from.mock.calls.filter((c: any) => c[0] === 'material_connections')
+    const connectionCalls = mockDb.from.mock.calls.filter(
+      (c: any) => c[0] === 'material_connections'
+    )
     expect(connectionCalls).toHaveLength(0)
   })
 
   it('skips pairs where parsed_content is missing', async () => {
     mockDb.from.mockReturnValue(
       makeQuery([
-        { id: 'm1', title: 'A', parsed_content: null, tags: [], category: null },
-        { id: 'm2', title: 'B', parsed_content: 'some content', tags: [], category: null },
+        {
+          id: 'm1',
+          title: 'A',
+          parsed_content: null,
+          tags: [],
+          category: null,
+        },
+        {
+          id: 'm2',
+          title: 'B',
+          parsed_content: 'some content',
+          tags: [],
+          category: null,
+        },
       ])
     )
 
     await GraphService.analyzeConnections('user-1')
 
-    const connectionCalls = mockDb.from.mock.calls.filter((c: any) => c[0] === 'material_connections')
+    const connectionCalls = mockDb.from.mock.calls.filter(
+      (c: any) => c[0] === 'material_connections'
+    )
     expect(connectionCalls).toHaveLength(0)
   })
 })
@@ -88,7 +114,11 @@ describe('GraphService strength calculation', () => {
 
   it('never exceeds 1.0', () => {
     const many = Array.from({ length: 20 }, (_, i) => `concept${i}`)
-    const score = svc.calculateStrength(many, ['t1', 't2', 't3', 't4', 't5'], ['t1', 't2', 't3', 't4', 't5'])
+    const score = svc.calculateStrength(
+      many,
+      ['t1', 't2', 't3', 't4', 't5'],
+      ['t1', 't2', 't3', 't4', 't5']
+    )
     expect(score).toBeLessThanOrEqual(1.0)
   })
 
@@ -106,18 +136,20 @@ describe('GraphService.getGraph', () => {
   it('maps materials to nodes correctly', async () => {
     mockDb.from.mockImplementation((table: string) => {
       if (table === 'study_materials') {
+        // Tags live in their own table; getGraph embeds them in the same
+        // select (`material_tags(tag)`) instead of a second query.
         return makeQuery([
-          { id: 'm1', title: 'Material A', category: 'CS' },
-          { id: 'm2', title: 'Material B', category: null },
+          {
+            id: 'm1',
+            title: 'Material A',
+            category: 'CS',
+            material_tags: [{ tag: 'js' }],
+          },
+          { id: 'm2', title: 'Material B', category: null, material_tags: [] },
         ])
       }
       if (table === 'material_connections') {
         return makeQuery([])
-      }
-      // Tags are their own table, not a column on study_materials — getGraph
-      // joins them in separately.
-      if (table === 'material_tags') {
-        return makeQuery([{ material_id: 'm1', tag: 'js' }])
       }
       return makeQuery([])
     })
@@ -167,7 +199,12 @@ describe('GraphService.getGraph', () => {
       if (table === 'study_materials') return makeQuery([])
       if (table === 'material_connections') {
         return makeQuery([
-          { material_id_1: 'a', material_id_2: 'b', connection_strength: 0.5, shared_concepts: null },
+          {
+            material_id_1: 'a',
+            material_id_2: 'b',
+            connection_strength: 0.5,
+            shared_concepts: null,
+          },
         ])
       }
       return makeQuery([])

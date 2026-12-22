@@ -3,6 +3,7 @@ import { MaterialParser } from '@/lib/services/MaterialParser'
 import { MaterialService } from '@/lib/services/MaterialService'
 import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { errorResponse } from '@/lib/api/response'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 // Without this the platform's default cut the function off before
 // MaterialParser's own timeout could fire, so the catch that writes
@@ -16,20 +17,8 @@ export async function POST(request: NextRequest) {
   let _materialId: string | undefined = undefined
   try {
     // Get user ID from session
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     // Get material ID from request
     const body = await request.json()
@@ -54,11 +43,11 @@ export async function POST(request: NextRequest) {
 
     // Check if already parsed
     if (material.parsingStatus === 'completed') {
+      // The text is deliberately not echoed back: the caller reloads the
+      // material afterwards either way, and this used to return the entire
+      // document (463KB for the largest one here) to a client that drops it.
       return NextResponse.json(
-        {
-          message: 'Material already parsed',
-          parsedContent: material.parsedContent,
-        },
+        { message: 'Material already parsed' },
         { status: 200 }
       )
     }
@@ -130,6 +119,10 @@ export async function POST(request: NextRequest) {
           language: parsedContent.language || null,
           parsing_status: 'completed',
           parsing_error: null,
+          // Concepts are derived from this text and cached (see
+          // add_material_concepts.sql). New text means the cache is stale, and
+          // NULL is what tells GraphService to extract again.
+          concepts: null,
         })
         .eq('id', materialId)
 
@@ -156,11 +149,13 @@ export async function POST(request: NextRequest) {
           })
       }
 
+      // `text` is not returned. No caller has ever read it — all four of them
+      // reload the material (or just check response.ok) — and echoing it back
+      // doubled the cost of parsing a large document for nothing.
       return NextResponse.json(
         {
           message: 'Parsing completed successfully',
           parsedContent: {
-            text: parsedContent.text,
             metadata: parsedContent.metadata,
             summary: MaterialParser.extractSummary(parsedContent),
           },

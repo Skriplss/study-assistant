@@ -13,7 +13,7 @@ jest.mock('@/lib/supabase/server', () => ({
 }))
 
 // Fluent query chain helper
-function makeQuery(data: any, error: any = null) {
+function makeQuery(data: any, error: any = null, count: number | null = null) {
   const chain: any = {
     select: jest.fn().mockReturnThis(),
     insert: jest.fn().mockResolvedValue({ error }),
@@ -21,7 +21,8 @@ function makeQuery(data: any, error: any = null) {
     gte: jest.fn().mockReturnThis(),
     order: jest.fn().mockReturnThis(),
   }
-  chain.then = (resolve: any) => Promise.resolve({ data, error }).then(resolve)
+  chain.then = (resolve: any) =>
+    Promise.resolve({ data, error, count }).then(resolve)
   return chain
 }
 
@@ -33,7 +34,12 @@ describe('AnalyticsService.recordQuizCompletion', () => {
     mockDb.from.mockReturnValue({ insert: insertMock })
 
     await AnalyticsService.recordQuizCompletion(
-      'user-1', 'quiz-1', 85.5, 'material-1', 10, 8
+      'user-1',
+      'quiz-1',
+      85.5,
+      'material-1',
+      10,
+      8
     )
 
     expect(mockDb.from).toHaveBeenCalledWith('progress_snapshots')
@@ -79,7 +85,6 @@ describe('AnalyticsService.getProgressData', () => {
     { quiz_id: 'q1', score: 80, completed_at: '2026-05-01T00:00:00.000Z' },
     { quiz_id: 'q2', score: 60, completed_at: '2026-05-10T00:00:00.000Z' },
   ]
-  const materials = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
   const quizzes = [
     { id: 'q1', total_questions: 10 },
     { id: 'q2', total_questions: 5 },
@@ -88,7 +93,9 @@ describe('AnalyticsService.getProgressData', () => {
   function setupMocks() {
     mockDb.from.mockImplementation((table: string) => {
       if (table === 'progress_snapshots') return makeQuery(snapshots)
-      if (table === 'study_materials') return makeQuery(materials)
+      // Materials are counted in Postgres (`count: 'exact', head: true`):
+      // no rows come back, only the count.
+      if (table === 'study_materials') return makeQuery(null, null, 3)
       if (table === 'quizzes') return makeQuery(quizzes)
       return makeQuery([])
     })
@@ -163,7 +170,10 @@ describe('AnalyticsService time range filtering', () => {
     const chain: any = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
-      gte: jest.fn((_, val) => { capturedGte = val; return chain }),
+      gte: jest.fn((_, val) => {
+        capturedGte = val
+        return chain
+      }),
       order: jest.fn().mockReturnThis(),
       then: (resolve: any) => Promise.resolve({ data: [] }).then(resolve),
     }
@@ -186,7 +196,10 @@ describe('AnalyticsService time range filtering', () => {
     const chain: any = {
       select: jest.fn().mockReturnThis(),
       eq: jest.fn().mockReturnThis(),
-      gte: jest.fn((_, val) => { capturedGte = val; return chain }),
+      gte: jest.fn((_, val) => {
+        capturedGte = val
+        return chain
+      }),
       order: jest.fn().mockReturnThis(),
       then: (resolve: any) => Promise.resolve({ data: [] }).then(resolve),
     }

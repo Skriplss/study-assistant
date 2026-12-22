@@ -1,9 +1,14 @@
 import 'server-only'
 
 import { getSupabaseAdmin } from '@/lib/supabase/server'
+import { ApiError } from '@/lib/api/errors'
 import { validateMaterialUpload } from '@/lib/materials/file-validation'
 import { normalizeTag, validateTag } from '@/lib/tags/tag-management'
-import type { StudyMaterial, MaterialMetadata } from '@/lib/types'
+import type {
+  StudyMaterial,
+  MaterialMetadata,
+  ContentPreview,
+} from '@/lib/types'
 
 type FileType = StudyMaterial['fileType']
 type LinkType = 'youtube' | 'url'
@@ -46,6 +51,22 @@ function tagRows(materialId: string, tags: string[]) {
   }
 
   return Array.from(normalized, (tag) => ({ material_id: materialId, tag }))
+}
+
+/**
+ * Every column the app renders except `parsed_content`, which runs to hundreds
+ * of kilobytes per row (463KB for the largest material in the live database).
+ * The embed brings the tags along in the same round trip — they used to cost a
+ * second query at ~50-70ms, which is most of what a read here costs at all.
+ */
+const MATERIAL_COLUMNS =
+  'id, user_id, title, file_name, file_type, file_size, file_path, source_url, parsing_status, parsing_error, category, language, created_at, updated_at, material_tags(tag)'
+
+/** Tags as PostgREST returns them from the `material_tags(tag)` embed. */
+function embeddedTags(material: any): string[] {
+  return Array.isArray(material.material_tags)
+    ? material.material_tags.map((t: { tag: string }) => t.tag)
+    : []
 }
 
 function mapMaterial(material: any, tags: string[]): StudyMaterial {
@@ -251,11 +272,19 @@ export class MaterialService {
     return this.getMaterial(materialId)
   }
 
+  /**
+   * One material, without its text. `parsedContent` comes back null — nothing
+   * that reads a material for its metadata (create, update, parse, ownership)
+   * has ever used the text, and selecting it made every one of those reads carry
+   * the whole document.
+   *
+   * The one screen that shows the text uses `getMaterialWithPreview`.
+   */
   static async getMaterial(materialId: string): Promise<StudyMaterial> {
     const db = getSupabaseAdmin()
     const { data: material, error } = await db
       .from('study_materials')
-      .select('*')
+      .select(MATERIAL_COLUMNS)
       .eq('id', materialId)
       .single()
 
@@ -263,12 +292,45 @@ export class MaterialService {
       throw new Error('Material not found')
     }
 
-    const { data: tags } = await db
-      .from('material_tags')
-      .select('tag')
-      .eq('material_id', materialId)
+    return mapMaterial(material, embeddedTags(material))
+  }
 
-    return mapMaterial(material, tags?.map((t) => t.tag) || [])
+  /**
+   * The material detail screen's read: the material plus the opening paragraphs
+   * of its text.
+   *
+   * The screen only ever renders the first few paragraphs and a count of the
+   * rest, but the route used to hand the browser the entire document to do it —
+   * up to 463KB of JSON for about 2KB of rendered text. The text is still
+   * fetched from Postgres (there is no way to slice it in a PostgREST select),
+   * so this trims the browser hop, which is the slow one.
+   */
+  static async getMaterialWithPreview(
+    materialId: string,
+    maxParagraphs = 5
+  ): Promise<{ material: StudyMaterial; preview: ContentPreview }> {
+    const db = getSupabaseAdmin()
+    const { data: material, error } = await db
+      .from('study_materials')
+      .select(`${MATERIAL_COLUMNS}, parsed_content`)
+      .eq('id', materialId)
+      .single()
+
+    if (error || !material) {
+      throw new Error('Material not found')
+    }
+
+    const paragraphs = ((material as any).parsed_content ?? '')
+      .split('\n\n')
+      .filter((p: string) => p.trim().length > 0)
+
+    return {
+      material: mapMaterial(material, embeddedTags(material)),
+      preview: {
+        paragraphs: paragraphs.slice(0, maxParagraphs),
+        totalParagraphs: paragraphs.length,
+      },
+    }
   }
 
   /** Cheap ownership lookup — avoids fetching the full material just to authz. */
@@ -287,24 +349,12 @@ export class MaterialService {
     return data?.file_path ?? null
   }
 
-  static async getMaterialOwner(materialId: string): Promise<string | null> {
-    const db = getSupabaseAdmin()
-    const { data } = await db
-      .from('study_materials')
-      .select('user_id')
-      .eq('id', materialId)
-      .single()
-    return data?.user_id ?? null
-  }
-
   static async listMaterials(userId: string): Promise<StudyMaterial[]> {
     const db = getSupabaseAdmin()
     // List view never renders parsed_content (can be megabytes) — omit it.
     const { data: materials, error } = await db
       .from('study_materials')
-      .select(
-        'id, user_id, title, file_name, file_type, file_size, file_path, source_url, parsing_status, parsing_error, category, language, created_at, updated_at'
-      )
+      .select(MATERIAL_COLUMNS)
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
 
@@ -312,67 +362,110 @@ export class MaterialService {
       throw new Error(`Failed to list materials: ${error.message}`)
     }
 
-    const materialIds = materials.map((m) => m.id)
-    const { data: tags } = await db
-      .from('material_tags')
-      .select('material_id, tag')
-      .in('material_id', materialIds)
-
-    const tagsByMaterial = tags?.reduce(
-      (acc, tag) => {
-        if (!acc[tag.material_id]) acc[tag.material_id] = []
-        acc[tag.material_id].push(tag.tag)
-        return acc
-      },
-      {} as Record<string, string[]>
-    )
-
     return materials.map((material) =>
-      mapMaterial(material, tagsByMaterial?.[material.id] || [])
+      mapMaterial(material, embeddedTags(material))
     )
   }
 
+  /**
+   * Edit a material's metadata.
+   *
+   * Scoped by `user_id`, so the UPDATE *is* the ownership check — this used to be
+   * a separate SELECT in the route, and the result a third SELECT afterwards.
+   * Renaming a material cost six round trips at ~50-70ms each; it now costs two,
+   * or four when tags change.
+   *
+   * A material that isn't the caller's is reported missing rather than
+   * forbidden, so the route can't be used to probe for other people's ids.
+   */
   static async updateMaterial(
     materialId: string,
+    userId: string,
     updates: Partial<StudyMaterial>
   ): Promise<StudyMaterial> {
     const db = getSupabaseAdmin()
-    const updateData: { title?: string; category?: string | null } = {}
+
+    // Validate the tags before writing anything: a rejected tag must not leave
+    // a half-applied edit behind.
+    const rows =
+      updates.tags !== undefined ? tagRows(materialId, updates.tags) : null
+
+    const updateData: {
+      title?: string
+      category?: string | null
+      updated_at: string
+    } = {
+      // Always present so the payload is never empty (PostgREST rejects that)
+      // when only the tags are changing. The table's BEFORE UPDATE trigger
+      // overwrites it with NOW() regardless.
+      updated_at: new Date().toISOString(),
+    }
     if (updates.title) updateData.title = updates.title
     if (updates.category !== undefined) updateData.category = updates.category
 
-    const { error } = await db
+    const { data: material, error } = await db
       .from('study_materials')
       .update(updateData)
       .eq('id', materialId)
+      .eq('user_id', userId)
+      .select(MATERIAL_COLUMNS)
+      .maybeSingle()
 
     if (error) {
       throw new Error(`Update failed: ${error.message}`)
     }
+    if (!material) {
+      throw new ApiError('Material not found', 404)
+    }
 
-    if (updates.tags !== undefined) {
-      // Build (and validate) the replacement BEFORE deleting the current tags.
-      // The other order loses them for good: the delete commits on its own, so a
-      // rejected insert left the material with no tags at all and the caller
-      // holding a 500.
-      const rows = tagRows(materialId, updates.tags)
+    if (rows === null) {
+      return mapMaterial(material, embeddedTags(material))
+    }
 
-      await db.from('material_tags').delete().eq('material_id', materialId)
+    // Replace the tag set. The delete commits on its own, so the rows were built
+    // above — a rejected tag here would otherwise leave the material with none
+    // at all and the caller holding a 500.
+    await db.from('material_tags').delete().eq('material_id', materialId)
 
-      if (rows.length > 0) {
-        const { error: tagError } = await db.from('material_tags').insert(rows)
-        if (tagError) {
-          throw new Error(`Failed to insert tags: ${tagError.message}`)
-        }
+    if (rows.length > 0) {
+      const { error: tagError } = await db.from('material_tags').insert(rows)
+      if (tagError) {
+        throw new Error(`Failed to insert tags: ${tagError.message}`)
       }
     }
 
-    return this.getMaterial(materialId)
+    // The tags are the ones just written — no need to read them back.
+    return mapMaterial(
+      material,
+      rows.map((r) => r.tag)
+    )
   }
 
-  static async deleteMaterial(materialId: string): Promise<void> {
+  /**
+   * Delete a material and its stored files.
+   *
+   * The lookup is scoped by `user_id`, so finding the row *is* the ownership
+   * check — the route used to make a separate SELECT for the owner and this
+   * method another for the path, two queries reading two columns of one row.
+   */
+  static async deleteMaterial(
+    materialId: string,
+    userId: string
+  ): Promise<void> {
     const db = getSupabaseAdmin()
-    const filePath = await this.getMaterialFilePath(materialId)
+
+    const { data: row } = await db
+      .from('study_materials')
+      .select('file_path')
+      .eq('id', materialId)
+      .eq('user_id', userId)
+      .maybeSingle()
+
+    if (!row) {
+      throw new ApiError('Material not found', 404)
+    }
+
+    const filePath = row.file_path
 
     // Link materials (youtube/url) have no stored file to remove.
     if (filePath) {
@@ -396,6 +489,7 @@ export class MaterialService {
       .from('study_materials')
       .delete()
       .eq('id', materialId)
+      .eq('user_id', userId)
 
     if (error) {
       throw new Error(`Delete failed: ${error.message}`)

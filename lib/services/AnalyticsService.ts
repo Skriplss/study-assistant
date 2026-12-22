@@ -51,7 +51,7 @@ export class AnalyticsService {
     // All five reads are independent — run them concurrently.
     const [
       { data: snapshots },
-      { data: materials },
+      { count: materialCount },
       { data: quizzes },
       performanceByTag,
       performanceByCategory,
@@ -62,7 +62,12 @@ export class AnalyticsService {
         .eq('user_id', userId)
         .gte('completed_at', startDate.toISOString())
         .order('completed_at'),
-      db.from('study_materials').select('id').eq('user_id', userId),
+      // Counted in Postgres rather than fetched and measured here — the ids were
+      // only ever used for `.length`. getSummary already did it this way.
+      db
+        .from('study_materials')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', userId),
       db
         .from('quizzes')
         .select('id, total_questions')
@@ -77,7 +82,7 @@ export class AnalyticsService {
       scores.length > 0 ? scores.reduce((a, b) => a + b, 0) / scores.length : 0
 
     return {
-      totalMaterials: materials?.length || 0,
+      totalMaterials: materialCount || 0,
       totalQuizzes: quizzes?.length || 0,
       totalQuestions:
         quizzes?.reduce((sum, q) => sum + q.total_questions, 0) || 0,

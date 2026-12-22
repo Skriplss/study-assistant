@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useAuth } from '@/lib/auth/session'
 import { fetchWithAuth } from '@/lib/api/fetch-with-auth'
-import type { StudyMaterial } from '@/lib/types'
+import type { ContentPreview, StudyMaterial } from '@/lib/types'
 import MaterialCard from '@/components/materials/MaterialCard'
 import { Skeleton } from '@/components/ui/Skeleton'
 
@@ -14,6 +14,9 @@ export default function MaterialDetailPage() {
   const materialId = params.id as string
   const { session } = useAuth()
   const [material, setMaterial] = useState<StudyMaterial | null>(null)
+  // Held apart from `material` on purpose: editing the material replaces that
+  // object, and the preview is not part of what an edit returns.
+  const [preview, setPreview] = useState<ContentPreview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [isParsing, setIsParsing] = useState(false)
@@ -37,6 +40,7 @@ export default function MaterialDetailPage() {
       }
 
       setMaterial(data.material)
+      setPreview(data.preview ?? null)
     } catch {
       setError('Failed to load material')
     } finally {
@@ -179,31 +183,34 @@ export default function MaterialDetailPage() {
         </div>
       )}
 
-      {material.parsingStatus === 'completed' && material.parsedContent && (
-        <section className="rounded-lg border border-border bg-card p-6">
-          <h2 className="mb-4 text-lg font-semibold">
-            Extracted content preview
-          </h2>
-          <div className="prose prose-sm dark:prose-invert max-w-none">
-            <div className="space-y-2 text-sm leading-relaxed text-foreground">
-              {material.parsedContent
-                .split('\n\n')
-                .slice(0, 5)
-                .map((paragraph, idx) => (
+      {/* The server sends only these paragraphs and the total count. It used to
+          send the whole document — up to 463KB of JSON — so the browser could
+          slice five paragraphs out of it and drop the rest. */}
+      {material.parsingStatus === 'completed' &&
+        preview &&
+        preview.paragraphs.length > 0 && (
+          <section className="rounded-lg border border-border bg-card p-6">
+            <h2 className="mb-4 text-lg font-semibold">
+              Extracted content preview
+            </h2>
+            <div className="prose prose-sm dark:prose-invert max-w-none">
+              <div className="space-y-2 text-sm leading-relaxed text-foreground">
+                {preview.paragraphs.map((paragraph, idx) => (
                   <p key={idx} className="line-clamp-3 text-foreground">
                     {paragraph}
                   </p>
                 ))}
-              {material.parsedContent.split('\n\n').length > 5 && (
-                <p className="italic text-muted-foreground">
-                  ... and {material.parsedContent.split('\n\n').length - 5} more
-                  paragraphs
-                </p>
-              )}
+                {preview.totalParagraphs > preview.paragraphs.length && (
+                  <p className="italic text-muted-foreground">
+                    ... and{' '}
+                    {preview.totalParagraphs - preview.paragraphs.length} more
+                    paragraphs
+                  </p>
+                )}
+              </div>
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
       {error && (
         <div className="rounded-md border border-destructive/20 bg-destructive/10 p-4">

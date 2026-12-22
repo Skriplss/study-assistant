@@ -1,24 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { GraphService } from '@/lib/services/GraphService'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { registerAttempt, userKeys, AI_RULE } from '@/lib/auth/throttle'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 export async function POST(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     // One press of "Analyze Connections" walks the whole library — the heaviest
     // thing a single request can ask for here.

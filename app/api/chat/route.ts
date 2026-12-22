@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { AIService } from '@/lib/services/AIService'
 import { ConversationService } from '@/lib/services/ConversationService'
 import { GlobalChatService } from '@/lib/services/GlobalChatService'
 import { getUserFriendlyAIError } from '@/lib/ai/errors'
 import { errorResponse } from '@/lib/api/response'
 import { registerAttempt, userKeys, AI_RULE } from '@/lib/auth/throttle'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -17,21 +17,8 @@ const MAX_MESSAGE_CHARS = 4000
 
 export async function POST(req: NextRequest) {
   try {
-    const authHeader = req.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const supabase = getSupabaseAdmin()
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(req)
+    if (!user) return unauthorized()
 
     const retryAfter = await registerAttempt(userKeys('chat', user.id), AI_RULE)
     if (retryAfter) {
@@ -84,31 +71,34 @@ export async function POST(req: NextRequest) {
     const scopeId =
       typeof materialId === 'string' && materialId ? materialId : undefined
 
-    // Resolve the conversation before answering, so the id can ride out on the
-    // response headers — the body is a stream and can't carry it.
-    let activeConversationId: string
-    if (typeof conversationId === 'string' && conversationId) {
-      await ConversationService.assertOwned(user.id, conversationId)
-      activeConversationId = conversationId
-    } else {
-      activeConversationId = await ConversationService.create(
-        user.id,
-        message,
-        scopeId
-      )
-    }
-
-    await ConversationService.appendMessage(
-      activeConversationId,
-      'user',
-      message
-    )
-
-    const { context, sources } = await GlobalChatService.buildContext(
-      user.id,
-      message,
-      scopeId
-    )
+    // Recording the question and picking the sources to answer it from are
+    // independent — one needs the conversation, the other the user's materials —
+    // and they used to run one after the other, four sequential round trips
+    // (~200ms at the measured 50-70ms each) before the model was even asked.
+    //
+    // The conversation is still resolved before the answer, so its id can ride
+    // out on the response headers: the body is a stream and can't carry it.
+    const [activeConversationId, { context, sources }] = await Promise.all([
+      (async () => {
+        if (typeof conversationId === 'string' && conversationId) {
+          await ConversationService.assertOwned(user.id, conversationId)
+          await ConversationService.appendMessage(
+            conversationId,
+            'user',
+            message
+          )
+          return conversationId
+        }
+        const created = await ConversationService.create(
+          user.id,
+          message,
+          scopeId
+        )
+        await ConversationService.appendMessage(created, 'user', message)
+        return created
+      })(),
+      GlobalChatService.buildContext(user.id, message, scopeId),
+    ])
     const encoder = new TextEncoder()
     const sourcesHeader = encodeURIComponent(JSON.stringify(sources))
     const responseHeaders = {

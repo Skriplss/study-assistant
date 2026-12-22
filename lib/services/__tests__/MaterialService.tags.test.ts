@@ -54,6 +54,9 @@ const mockDb = {
       then: (resolve: (v: { data: unknown; error: null }) => unknown) =>
         Promise.resolve({ data: [], error: null }).then(resolve),
     }
+    // The UPDATE is scoped by user_id and read back with maybeSingle (no row =
+    // not the caller's), so it settles to the same row as single().
+    chain.maybeSingle = chain.single
     return chain
   }),
 }
@@ -74,7 +77,7 @@ beforeEach(() => {
 describe('MaterialService.updateMaterial — tags', () => {
   it('rejects a tag the column cannot hold, without touching what is stored', async () => {
     await expect(
-      MaterialService.updateMaterial('m1', { tags: ['x'.repeat(101)] })
+      MaterialService.updateMaterial('m1', 'u1', { tags: ['x'.repeat(101)] })
     ).rejects.toThrow(MaterialValidationError)
 
     // The point of the fix: no delete happened, so the existing tags survive.
@@ -83,14 +86,14 @@ describe('MaterialService.updateMaterial — tags', () => {
 
   it('validates before deleting, so a bad tag cannot wipe the good ones', async () => {
     await expect(
-      MaterialService.updateMaterial('m1', { tags: ['fine', '!!!'] })
+      MaterialService.updateMaterial('m1', 'u1', { tags: ['fine', '!!!'] })
     ).rejects.toThrow(MaterialValidationError)
 
     expect(calls).not.toContain('material_tags:delete')
   })
 
   it('replaces tags when they are valid', async () => {
-    await MaterialService.updateMaterial('m1', {
+    await MaterialService.updateMaterial('m1', 'u1', {
       tags: ['Biology', 'cell walls'],
     })
 
@@ -105,7 +108,7 @@ describe('MaterialService.updateMaterial — tags', () => {
   })
 
   it('collapses tags that normalize to the same thing', async () => {
-    await MaterialService.updateMaterial('m1', {
+    await MaterialService.updateMaterial('m1', 'u1', {
       tags: ['React', 'react ', 'REACT'],
     })
 
@@ -116,19 +119,19 @@ describe('MaterialService.updateMaterial — tags', () => {
     tagInsertError = { message: 'duplicate key' }
 
     await expect(
-      MaterialService.updateMaterial('m1', { tags: ['biology'] })
+      MaterialService.updateMaterial('m1', 'u1', { tags: ['biology'] })
     ).rejects.toThrow(/Failed to insert tags/)
   })
 
   it('clears tags when handed an empty list', async () => {
-    await MaterialService.updateMaterial('m1', { tags: [] })
+    await MaterialService.updateMaterial('m1', 'u1', { tags: [] })
 
     expect(calls).toContain('material_tags:delete')
     expect(calls).not.toContain('material_tags:insert')
   })
 
   it('leaves tags alone when the update does not mention them', async () => {
-    await MaterialService.updateMaterial('m1', { title: 'New title' })
+    await MaterialService.updateMaterial('m1', 'u1', { title: 'New title' })
 
     expect(calls).not.toContain('material_tags:delete')
   })

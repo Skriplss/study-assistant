@@ -1,23 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/server'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 // GET /api/tags - Get all unique tags for the user
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const query = request.nextUrl.searchParams.get('q')?.trim().toLowerCase()
 
@@ -63,9 +52,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ tags: uniqueTags }, { status: 200 })
   } catch (error) {
     console.error('Get tags error:', error)
-    return NextResponse.json(
-      { error: 'Failed to get tags' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Failed to get tags' }, { status: 500 })
   }
 }

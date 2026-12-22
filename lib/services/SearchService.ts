@@ -3,8 +3,11 @@ import 'server-only'
 import { getSupabaseAdmin } from '@/lib/supabase/server'
 import type { SearchResult, SearchFilters, StudyMaterial } from '@/lib/types'
 
+// The tag embed rides along in the same round trip. Tags used to be a second
+// query — at ~50-70ms it was the larger half of what a search cost, and every
+// chat message ranks through here.
 const SEARCHABLE_COLUMNS =
-  'id, user_id, title, file_name, file_type, file_size, file_path, source_url, parsing_status, parsing_error, category, language, created_at, updated_at'
+  'id, user_id, title, file_name, file_type, file_size, file_path, source_url, parsing_status, parsing_error, category, language, created_at, updated_at, material_tags(tag)'
 
 export class SearchService {
   static async search(
@@ -71,27 +74,12 @@ export class SearchService {
 
     if (!materials) return []
 
-    // Load tags for all materials
-    const { data: allTags } = await db
-      .from('material_tags')
-      .select('material_id, tag')
-      .in(
-        'material_id',
-        materials.map((m) => m.id)
-      )
-
-    const tagsByMaterial = new Map<string, string[]>()
-    allTags?.forEach((t) => {
-      if (!tagsByMaterial.has(t.material_id)) {
-        tagsByMaterial.set(t.material_id, [])
-      }
-      tagsByMaterial.get(t.material_id)!.push(t.tag)
-    })
-
     const results: SearchResult[] = []
 
     for (const m of materials) {
-      const materialTags = tagsByMaterial.get(m.id) || []
+      const materialTags = Array.isArray((m as any).material_tags)
+        ? (m as any).material_tags.map((t: { tag: string }) => t.tag)
+        : []
       const material: StudyMaterial = {
         id: m.id,
         userId: m.user_id,

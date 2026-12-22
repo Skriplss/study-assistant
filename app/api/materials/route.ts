@@ -3,26 +3,14 @@ import {
   MaterialService,
   MaterialValidationError,
 } from '@/lib/services/MaterialService'
-import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { isYouTubeUrl } from '@/lib/materials/youtube'
 import { assertPublicHttpUrl } from '@/lib/materials/url-guard'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const materials = await MaterialService.listMaterials(user.id)
     return NextResponse.json({ materials }, { status: 200 })
@@ -44,20 +32,8 @@ export const maxDuration = 60 // Max duration in seconds for Vercel
  */
 export async function POST(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const body = await request.json().catch(() => null)
     if (!body) {

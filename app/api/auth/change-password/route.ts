@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabase/server'
 import { validatePassword } from '@/lib/auth/password-validation'
+import { getAuthenticatedUser, unauthorized } from '@/lib/auth/require-user'
 
 /**
  * Set a new password for the caller's own account.
@@ -18,20 +19,8 @@ import { validatePassword } from '@/lib/auth/password-validation'
  */
 export async function POST(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization')
-    if (!authHeader?.startsWith('Bearer ')) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-
-    const token = authHeader.substring(7)
-    const {
-      data: { user },
-      error: authError,
-    } = await getSupabaseAdmin().auth.getUser(token)
-
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+    const user = await getAuthenticatedUser(request)
+    if (!user) return unauthorized()
 
     const body = await request.json().catch(() => null)
     const password = typeof body?.password === 'string' ? body.password : ''

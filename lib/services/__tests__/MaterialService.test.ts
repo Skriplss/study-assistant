@@ -44,6 +44,9 @@ const mockDb = {
       single: jest.fn(() =>
         Promise.resolve({ data: materialRow, error: null })
       ),
+      maybeSingle: jest.fn(() =>
+        Promise.resolve({ data: materialRow, error: null })
+      ),
       then: (resolve: (v: { data: unknown; error: null }) => unknown) =>
         Promise.resolve({ data: [], error: null }).then(resolve),
     }
@@ -73,7 +76,9 @@ describe('MaterialService.finalizeUpload — the storage path', () => {
     ['an empty string', ''],
   ])('refuses a materialId containing %s', async (_name, materialId) => {
     await expect(
-      MaterialService.finalizeUpload('u1', materialId, 'notes.pdf', { title: 'Notes' })
+      MaterialService.finalizeUpload('u1', materialId, 'notes.pdf', {
+        title: 'Notes',
+      })
     ).rejects.toThrow(MaterialValidationError)
 
     // Nothing may reach storage: the id is interpolated into a path this method
@@ -84,7 +89,9 @@ describe('MaterialService.finalizeUpload — the storage path', () => {
   it('builds the path from the caller identity, never from the request', async () => {
     const materialId = '123e4567-e89b-12d3-a456-426614174000'
 
-    await MaterialService.finalizeUpload('u1', materialId, 'notes.pdf', { title: 'Notes' })
+    await MaterialService.finalizeUpload('u1', materialId, 'notes.pdf', {
+      title: 'Notes',
+    })
 
     expect(storage.info).toHaveBeenCalledWith(`u1/${materialId}/original.pdf`)
   })
@@ -138,7 +145,7 @@ describe('MaterialService.finalizeUpload — the storage path', () => {
 
 describe('MaterialService.deleteMaterial', () => {
   it('removes the original and the extracted text together', async () => {
-    await MaterialService.deleteMaterial('m1')
+    await MaterialService.deleteMaterial('m1', 'u1')
 
     expect(storage.remove).toHaveBeenCalledWith([
       'u1/m1/original.pdf',
@@ -149,7 +156,7 @@ describe('MaterialService.deleteMaterial', () => {
   it('keeps the row when the file could not be removed', async () => {
     storage.remove.mockResolvedValue({ error: { message: 'network' } })
 
-    await expect(MaterialService.deleteMaterial('m1')).rejects.toThrow(
+    await expect(MaterialService.deleteMaterial('m1', 'u1')).rejects.toThrow(
       /could not remove stored files/
     )
 
@@ -158,10 +165,20 @@ describe('MaterialService.deleteMaterial', () => {
     expect(tableCalls.filter((t) => t === 'study_materials')).toHaveLength(1)
   })
 
+  it("404s on someone else's material without touching storage", async () => {
+    // The lookup is scoped by user_id, so another user's id finds no row.
+    materialRow = null
+
+    await expect(MaterialService.deleteMaterial('m1', 'u2')).rejects.toThrow(
+      /not found/
+    )
+    expect(storage.remove).not.toHaveBeenCalled()
+  })
+
   it('skips storage entirely for a link material, which has no file', async () => {
     materialRow = { file_path: null }
 
-    await MaterialService.deleteMaterial('m1')
+    await MaterialService.deleteMaterial('m1', 'u1')
 
     expect(storage.remove).not.toHaveBeenCalled()
   })

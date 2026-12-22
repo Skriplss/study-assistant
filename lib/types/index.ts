@@ -17,6 +17,12 @@ export interface StudyMaterial {
   fileSize: number
   filePath: string | null
   sourceUrl: string | null
+  /**
+   * Only ever populated where a caller explicitly asks for the document text.
+   * The material reads the app actually makes — list, detail, create, update —
+   * leave this null and carry a `ContentPreview` instead: the largest live row
+   * is 463KB, and no screen renders more than a handful of paragraphs.
+   */
   parsedContent: string | null
   parsingStatus: 'pending' | 'processing' | 'completed' | 'failed'
   parsingError: string | null
@@ -253,4 +259,10 @@ export interface SearchResult {
   relevanceScore: number
   matchedTerms: string[]
   snippet: string
+}
+
+/** The opening of a material's extracted text, for the detail screen. */
+export interface ContentPreview {
+  paragraphs: string[]
+  totalParagraphs: number
 }

@@ -13,6 +13,7 @@ const mockDb = {
 }
 
 jest.mock('server-only', () => ({}))
+jest.mock('@/lib/auth/require-user')
 
 jest.mock('@/lib/supabase/server', () => ({
   getSupabaseAdmin: jest.fn(() => mockDb),
